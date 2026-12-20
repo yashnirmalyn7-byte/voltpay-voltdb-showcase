@@ -1,0 +1,108 @@
+# VoltPay Showcase — 3-Node High-Availability VoltDB 15.2.0 Cluster (kfactor=1)
+#
+# Replaces the single-node cluster with a synchronous 3-node HA cluster where
+# every partition is replicated on 2 distinct nodes (survives any 1-node crash
+# with zero downtime and zero data loss!).
+#
+# Usage:
+#   docker compose down -v
+#   docker compose -f docker-compose.ha.yml up -d
+#   VOLTDB_CONTAINER=voltpay-voltdb-1 ./voltdb/init-db.sh
+#
+# Then connect VoltPay using all 3 nodes for automatic client failover:
+#   VOLTDB_HOSTS=127.0.0.1:21212,127.0.0.1:21213,127.0.0.1:21214 ./start.sh
+#
+# Test live failover:
+#   docker stop voltpay-voltdb-2   # Cluster stays UP & serving!
+#   docker start voltpay-voltdb-2  # Rejoins automatically!
+
+x-voltdb-common: &voltdb-common
+  image: ${VOLTDB_IMAGE:-voltactivedata/volt-developer-edition:15.2.0_voltdb}
+  platform: linux/amd64
+  networks:
+    - voltpay-ha
+  volumes:
+    - ${VOLTDB_LICENSE:-./license.xml}:/opt/voltdb/license.xml:ro
+    - ./voltdb/deployment-ha.xml:/opt/voltdb/config/deployment.xml:ro
+    - ./voltdb/schema.sql:/opt/voltdb/config/schema.sql:ro
+    - ./voltdb/export:/opt/voltdb/export
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/voltdb/bin/sqlcmd --query='exec @Ping;' | grep -q 'Returned 1 rows'"]
+    interval: 6s
+    timeout: 5s
+    retries: 25
+    start_period: 20s
+
+services:
+  voltdb-node1:
+    <<: *voltdb-common
+    container_name: voltpay-voltdb-1
+    hostname: voltdb-node1
+    ports:
+      - "21212:21212"
+      - "21211:21211"
+    volumes:
+      - ${VOLTDB_LICENSE:-./license.xml}:/opt/voltdb/license.xml:ro
+      - ./voltdb/deployment-ha.xml:/opt/voltdb/config/deployment.xml:ro
+      - ./voltdb/schema.sql:/opt/voltdb/config/schema.sql:ro
+      - ./voltdb/export:/opt/voltdb/export
+      - voltdb_ha_1:/var/voltdb
+    command: >
+      bash -c "
+        mkdir -p /var/voltdb /opt/voltdb/export &&
+        if [ ! -f /var/voltdb/voltdbroot/config/deployment.xml ]; then
+          voltdb init --force -C /opt/voltdb/config/deployment.xml -l /opt/voltdb/license.xml -D /var/voltdb;
+        fi &&
+        voltdb start -D /var/voltdb --count=3 --host=voltdb-node1,voltdb-node2,voltdb-node3 --ignore=thp
+      "
+
+  voltdb-node2:
+    <<: *voltdb-common
+    container_name: voltpay-voltdb-2
+    hostname: voltdb-node2
+    ports:
+      - "21213:21212"
+    volumes:
+      - ${VOLTDB_LICENSE:-./license.xml}:/opt/voltdb/license.xml:ro
+      - ./voltdb/deployment-ha.xml:/opt/voltdb/config/deployment.xml:ro
+      - ./voltdb/schema.sql:/opt/voltdb/config/schema.sql:ro
+      - ./voltdb/export:/opt/voltdb/export
+      - voltdb_ha_2:/var/voltdb
+    command: >
+      bash -c "
+        mkdir -p /var/voltdb /opt/voltdb/export &&
+        if [ ! -f /var/voltdb/voltdbroot/config/deployment.xml ]; then
+          voltdb init --force -C /opt/voltdb/config/deployment.xml -l /opt/voltdb/license.xml -D /var/voltdb;
+        fi &&
+        voltdb start -D /var/voltdb --count=3 --host=voltdb-node1,voltdb-node2,voltdb-node3 --ignore=thp
+      "
+
+  voltdb-node3:
+    <<: *voltdb-common
+    container_name: voltpay-voltdb-3
+    hostname: voltdb-node3
+    ports:
+      - "21214:21212"
+    volumes:
+      - ${VOLTDB_LICENSE:-./license.xml}:/opt/voltdb/license.xml:ro
+      - ./voltdb/deployment-ha.xml:/opt/voltdb/config/deployment.xml:ro
+      - ./voltdb/schema.sql:/opt/voltdb/config/schema.sql:ro
+      - ./voltdb/export:/opt/voltdb/export
+      - voltdb_ha_3:/var/voltdb
+    command: >
+      bash -c "
+        mkdir -p /var/voltdb /opt/voltdb/export &&
+        if [ ! -f /var/voltdb/voltdbroot/config/deployment.xml ]; then
+          voltdb init --force -C /opt/voltdb/config/deployment.xml -l /opt/voltdb/license.xml -D /var/voltdb;
+        fi &&
+        voltdb start -D /var/voltdb --count=3 --host=voltdb-node1,voltdb-node2,voltdb-node3 --ignore=thp
+      "
+
+networks:
+  voltpay-ha:
+    driver: bridge
+
+volumes:
+  voltdb_ha_1:
+  voltdb_ha_2:
+  voltdb_ha_3:

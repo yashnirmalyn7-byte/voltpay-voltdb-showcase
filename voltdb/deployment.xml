@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<deployment>
+    <!-- Single-node dev cluster with 4 CPU-pinned execution sites (partitions).
+         Increase kfactor="1" with 2+ nodes for synchronous HA replication. -->
+    <cluster hostcount="1" sitesperhost="4" kfactor="0" />
+
+    <!-- HTTP endpoint for VoltDB Management Center & /api/2.0 JSON gateway -->
+    <httpd enabled="true">
+        <jsonapi enabled="true" />
+    </httpd>
+
+    <!-- Disable command logging & automatic snapshots for Developer Edition -->
+    <commandlog enabled="false" />
+    <snapshot prefix="voltpay" frequency="5m" retain="3" enabled="false" />
+
+    <!-- Export Target: streams real-time fraud events to rolling CSV files.
+         In Volt Enterprise / Active Data, swap type="file" for type="kafka"
+         or type="jdbc" with zero changes to your SQL or Java procedures. -->
+    <export>
+        <configuration enabled="true" target="fraud_export" type="file">
+            <property name="type">csv</property>
+            <property name="nonce">voltpay_fraud</property>
+            <property name="outdir">/opt/voltdb/export</property>
+        </configuration>
+    </export>
+</deployment>

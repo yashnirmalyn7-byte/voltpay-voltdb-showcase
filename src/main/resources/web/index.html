@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VoltPay — VoltDB Real-Time Payments & Fraud Showcase</title>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-logo" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+            </div>
+            <div>
+                <div class="brand-title">VoltPay <span class="brand-sub">VoltDB Feature Showcase</span></div>
+                <div class="brand-caption" id="statusMessage">Connecting to engine...</div>
+            </div>
+        </div>
+
+        <div class="topbar-actions">
+            <span class="mode-pill" id="modeBadge">INITIALIZING</span>
+            <button class="btn btn-ghost btn-sm" id="btnConnectVolt" title="Connect to VoltDB cluster">Connect VoltDB</button>
+            <button class="btn btn-ghost btn-sm" id="btnSwitchDemo" title="Switch to built-in simulator">Demo Mode</button>
+            <label class="auto-refresh">
+                <input type="checkbox" id="chkAutoRefresh" checked />
+                <span>Live</span>
+            </label>
+        </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="overview">Overview &amp; Partitions</button>
+        <button class="tab" data-tab="lab">Payments &amp; ACID Lab</button>
+        <button class="tab" data-tab="rules">Fraud Rules &amp; TTL</button>
+        <button class="tab" data-tab="streams">Kafka &amp; Webhooks</button>
+        <button class="tab" data-tab="cluster">Cluster &amp; HA</button>
+        <button class="tab" data-tab="benchmark">Benchmark Lab</button>
+        <button class="tab" data-tab="sql">Exports &amp; SQL</button>
+        <button class="tab" data-tab="blueprint">VoltDB Blueprint</button>
+    </nav>
+
+    <!-- Toast Banner -->
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- Main Content -->
+    <main class="content">
+        <!-- TAB 1: OVERVIEW -->
+        <section id="tab-overview" class="tab-panel active">
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-label">Total Transactions</div>
+                    <div class="kpi-value" id="kpiTotalTx">0</div>
+                    <div class="kpi-meta"><span id="kpiApproved">0</span> approved · <span id="kpiDeclined">0</span> declined</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Fraud Detection</div>
+                    <div class="kpi-value accent-amber"><span id="kpiFlagged">0</span> <span class="kpi-unit">flagged</span></div>
+                    <div class="kpi-meta"><span class="text-red" id="kpiBlocked">0</span> auto-blocked</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Avg Latency</div>
+                    <div class="kpi-value accent-cyan" id="kpiLatency">0 µs</div>
+                    <div class="kpi-meta">Single-partition ACID path</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Processed Volume</div>
+                    <div class="kpi-value" id="kpiVolume">$0.00</div>
+                    <div class="kpi-meta">Inline materialized view sum</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Active TTL Window</div>
+                    <div class="kpi-value accent-emerald" id="kpiTtl">0</div>
+                    <div class="kpi-meta">Auto-evicted after <span id="kpiTtlSec">120</span>s</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Export Stream Rows</div>
+                    <div class="kpi-value" id="kpiExports">0</div>
+                    <div class="kpi-meta">Target: <code>fraud_export</code></div>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Partition Distribution <span class="chip">Co-located on account_id</span></h2>
+                        <span class="muted">Single-threaded sites · zero locks</span>
+                    </div>
+                    <div id="partitionGrid" class="partition-grid"></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Materialized View: Category Stats <span class="chip">mv_category_stats</span></h2>
+                        <span class="muted">Maintained inline on COMMIT</span>
+                    </div>
+                    <div id="categoryBars" class="bars-list"></div>
+                </div>
+            </div>
+
+            <div class="grid-2-wide">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Live Transaction Feed</h2>
+                        <span class="muted">Latest 60 events across all partitions</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>TX ID</th>
+                                <th>Account / Shard</th>
+                                <th>Merchant</th>
+                                <th>Country</th>
+                                <th class="num">Amount</th>
+                                <th>Decision</th>
+                                <th class="num">Risk</th>
+                                <th>Rules</th>
+                            </tr>
+                            </thead>
+                            <tbody id="txTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Fraud Alerts <span class="chip">fraud_alerts</span></h2>
+                        <span class="muted">Generated atomically</span>
+                    </div>
+                    <div id="alertsList" class="alerts-list"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 2: PAYMENTS & ACID LAB -->
+        <section id="tab-lab" class="tab-panel">
+            <div class="grid-2">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Process Payment <span class="chip chip-emerald">Single-Partition ACID</span></h2>
+                        <span class="muted">Calls <code>ProcessPayment</code></span>
+                    </div>
+                    <div class="preset-row">
+                        <button class="btn btn-chip" data-preset="normal">Normal Coffee ($12)</button>
+                        <button class="btn btn-chip" data-preset="highval">High-Value Crypto ($3,200)</button>
+                        <button class="btn btn-chip" data-preset="crossborder">Cross-Border Gaming (NG)</button>
+                        <button class="btn btn-chip btn-danger-soft" id="btnBurstAttack">⚡ Burst 6× Velocity Attack</button>
+                    </div>
+                    <form id="paymentForm" class="form-grid">
+                        <label>
+                            <span>Account</span>
+                            <select id="payAccount"></select>
+                        </label>
+                        <label>
+                            <span>Amount (USD)</span>
+                            <input type="number" id="payAmount" step="0.01" min="0.01" value="85.00" required />
+                        </label>
+                        <label>
+                            <span>Merchant Name</span>
+                            <input type="text" id="payMerchant" value="CloudScale SaaS" required />
+                        </label>
+                        <label>
+                            <span>Merchant Category</span>
+                            <select id="payCategory"></select>
+                        </label>
+                        <label>
+                            <span>Origin Country</span>
+                            <select id="payCountry">
+                                <option value="US">US — United States</option>
+                                <option value="GB">GB — United Kingdom</option>
+                                <option value="ES">ES — Spain</option>
+                                <option value="JP">JP — Japan</option>
+                                <option value="IN">IN — India</option>
+                                <option value="DE">DE — Germany</option>
+                                <option value="SG">SG — Singapore</option>
+                                <option value="BR">BR — Brazil</option>
+                                <option value="NG">NG — Nigeria</option>
+                            </select>
+                        </label>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">Execute ProcessPayment</button>
+                        </div>
+                    </form>
+                    <div id="paymentResult" class="result-box hidden"></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Transfer Funds <span class="chip chip-cyan">Multi-Partition ACID</span></h2>
+                        <span class="muted">Calls <code>TransferFunds</code></span>
+                    </div>
+                    <p class="panel-note">
+                        Transfers debit one account and credit another atomically with strong serializable isolation — even across different VoltDB partitions.
+                    </p>
+                    <form id="transferForm" class="form-grid">
+                        <label>
+                            <span>From Account</span>
+                            <select id="trFrom"></select>
+                        </label>
+                        <label>
+                            <span>To Account</span>
+                            <select id="trTo"></select>
+                        </label>
+                        <label>
+                            <span>Amount (USD)</span>
+                            <input type="number" id="trAmount" step="0.01" min="0.01" value="250.00" required />
+                        </label>
+                        <div class="shard-indicator" id="transferShardIndicator"></div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-cyan">Execute Atomic Transfer</button>
+                        </div>
+                    </form>
+                    <div id="transferResult" class="result-box hidden"></div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Partitioned Accounts Ledger <span class="chip">accounts</span></h2>
+                    <span class="muted">Click "Reset $50k" to top up any account via <code>ResetAccountBalance</code></span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Account</th>
+                            <th>Holder</th>
+                            <th>Tier</th>
+                            <th>Home</th>
+                            <th>Partition</th>
+                            <th class="num">Balance</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                        </thead>
+                        <tbody id="accountsTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: FRAUD RULES & TTL -->
+        <section id="tab-rules" class="tab-panel">
+            <div class="grid-2">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Replicated Fraud Rules <span class="chip chip-emerald">Hot-Toggle</span></h2>
+                        <span class="muted">Zero-downtime update across all partitions</span>
+                    </div>
+                    <p class="panel-note">
+                        <code>fraud_rules</code> is a replicated table copied to every partition so <code>ProcessPayment</code> reads it locally with zero network hops. Toggling a rule takes effect immediately on the very next transaction.
+                    </p>
+                    <div id="rulesList" class="rules-list"></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>TTL Sliding Window <span class="chip chip-amber">USING TTL 120 SECONDS</span></h2>
+                        <span class="muted"><code>velocity_events</code> auto-expiration</span>
+                    </div>
+                    <p class="panel-note">
+                        Every approved/flagged payment inserts a row here for real-time 60-second burst checks. VoltDB automatically expires rows after 120 seconds in the background, keeping RAM bounded under sustained high TPS.
+                    </p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Event ID</th>
+                                <th>Account</th>
+                                <th>Shard</th>
+                                <th class="num">Amount</th>
+                                <th>Country</th>
+                                <th class="num">Expires In</th>
+                            </tr>
+                            </thead>
+                            <tbody id="ttlTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 4: KAFKA & WEBHOOKS -->
+        <section id="tab-streams" class="tab-panel">
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-label">Kafka Consumer Mode</div>
+                    <div class="kpi-value small-val" id="stKafkaMode">-</div>
+                    <div class="kpi-meta">Topic: <code id="stKafkaTopic">voltpay.fraud.events</code></div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Kafka Produced / Consumed</div>
+                    <div class="kpi-value accent-cyan"><span id="stKafkaProd">0</span> / <span id="stKafkaCons">0</span></div>
+                    <div class="kpi-meta">Real-time event pipeline</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Webhook Deliveries</div>
+                    <div class="kpi-value accent-emerald"><span id="stWhDelivered">0</span> / <span id="stWhSent">0</span></div>
+                    <div class="kpi-meta"><span class="text-red" id="stWhFailed">0</span> failed · avg <span id="stWhLat">0</span> ms</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">VoltDB CSV Export Tailer</div>
+                    <div class="kpi-value" id="stCsvIngested">0</div>
+                    <div class="kpi-meta">Lines bridged from <code>voltdb/export/</code></div>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <!-- Kafka Consumer Panel -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Apache Kafka Consumer <span class="chip chip-cyan">voltpay.fraud.events</span></h2>
+                        <div class="preset-row" style="margin:0">
+                            <button class="btn btn-sm btn-ghost" id="btnConnectKafka">Connect Kafka</button>
+                            <button class="btn btn-sm btn-primary" id="btnSendStreamTest">Send Test Event</button>
+                        </div>
+                    </div>
+                    <p class="panel-note" id="stKafkaMsg">Checking Kafka broker...</p>
+                    <div class="code-box-sm">docker compose -f docker-compose.kafka.yml up -d</div>
+                    <div class="table-wrap" style="max-height:330px;margin-top:10px;">
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Source</th>
+                                <th>Part / Off</th>
+                                <th>Key</th>
+                                <th>Payload</th>
+                            </tr>
+                            </thead>
+                            <tbody id="kafkaTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Webhook Dispatcher & Signed Receiver -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Live Webhook Consumer <span class="chip chip-emerald">HMAC-SHA256</span></h2>
+                        <label class="auto-refresh">
+                            <input type="checkbox" id="chkWhEnabled" checked />
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <form id="webhookConfigForm" class="webhook-form">
+                        <input type="url" id="whUrlInput" placeholder="http://127.0.0.1:8090/api/webhook/sink" required />
+                        <button type="submit" class="btn btn-cyan btn-sm">Save Target</button>
+                    </form>
+                    <p class="panel-note">
+                        Defaults to the built-in signed receiver (<code>/api/webhook/sink</code>), or point it at any external URL (e.g. Slack/Discord/webhook.site). Every POST carries <code>X-VoltPay-Signature</code>.
+                    </p>
+                    <h3 class="subhead">Outbound Delivery Log</h3>
+                    <div class="table-wrap" style="max-height:175px;">
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Status</th>
+                                <th class="num">Latency</th>
+                                <th>Target</th>
+                            </tr>
+                            </thead>
+                            <tbody id="whDeliveryBody"></tbody>
+                        </table>
+                    </div>
+                    <h3 class="subhead" style="margin-top:12px;">Built-in Sink Inbox (<code>/api/webhook/sink</code>)</h3>
+                    <div id="whInboxList" class="code-feed" style="max-height:160px;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 5: CLUSTER & HA -->
+        <section id="tab-cluster" class="tab-panel">
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Cluster Topology &amp; K-Safety <span class="chip chip-emerald" id="clModeChip">LOADING</span></h2>
+                    <button class="btn btn-sm btn-ghost" id="btnRefreshCluster">Refresh Topology</button>
+                </div>
+                <div class="kpi-grid">
+                    <div class="kpi-card">
+                        <div class="kpi-label">VoltDB Version</div>
+                        <div class="kpi-value small-val" id="clVersion">-</div>
+                        <div class="kpi-meta" id="clEdition">-</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Live Nodes</div>
+                        <div class="kpi-value accent-emerald" id="clHosts">1</div>
+                        <div class="kpi-meta"><span id="clSitesPerHost">4</span> sites / host</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">K-Safety Factor</div>
+                        <div class="kpi-value accent-cyan" id="clKfactor">k=0</div>
+                        <div class="kpi-meta"><span id="clPartitions">4</span> unique partitions</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">High Availability</div>
+                        <div class="kpi-value small-val" id="clHaBadge">-</div>
+                        <div class="kpi-meta">Synchronous partition replication</div>
+                    </div>
+                </div>
+                <p class="panel-note" id="clSummary">Loading cluster details...</p>
+                <div id="clusterNodesGrid" class="partition-grid"></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Launch 3-Node <code>kfactor=1</code> HA Docker Cluster</h2>
+                    <span class="chip chip-cyan">Zero-Downtime Failover</span>
+                </div>
+                <p class="panel-note">
+                    Run a synchronous 3-node VoltDB 15.2.0 cluster on your Mac where every partition is replicated on 2 separate nodes — killing any single node keeps transactions running with zero data loss:
+                </p>
+                <pre class="code-viewer" style="max-height:220px;"># 1. Stop single-node VoltDB and start the 3-node kfactor=1 HA cluster
+docker compose down -v
+docker compose -f docker-compose.ha.yml up -d
+
+# 2. Compile &amp; load stored procedures + schema (replicates across all 3 nodes)
+VOLTDB_CONTAINER=voltpay-voltdb-1 ./voltdb/init-db.sh
+
+# 3. Connect VoltPay to all 3 hosts for automatic client failover
+VOLTDB_HOSTS=127.0.0.1:21212,127.0.0.1:21213,127.0.0.1:21214 ./start.sh
+
+# 4. Test live failover — cluster stays UP &amp; serving!
+docker stop voltpay-voltdb-2
+docker start voltpay-voltdb-2</pre>
+            </div>
+        </section>
+
+        <!-- TAB 6: BENCHMARK LAB -->
+        <section id="tab-benchmark" class="tab-panel">
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Custom Stress-Test &amp; Chart Lab <span class="chip chip-cyan">Async Pipelining</span></h2>
+                    <span class="muted">Real-time SVG telemetry · compares runs side by side</span>
+                </div>
+                <form id="benchmarkForm" class="bench-controls">
+                    <label>
+                        <span>Transaction Count</span>
+                        <select id="bmCount">
+                            <option value="200">200 txns</option>
+                            <option value="500">500 txns</option>
+                            <option value="1000" selected>1,000 txns</option>
+                            <option value="3000">3,000 txns</option>
+                            <option value="5000">5,000 txns</option>
+                        </select>
+                    </label>
+                    <label>
+                        <span>Concurrency</span>
+                        <select id="bmConcurrency">
+                            <option value="4">4 workers</option>
+                            <option value="8" selected>8 workers</option>
+                            <option value="16">16 workers</option>
+                            <option value="32">32 workers</option>
+                        </select>
+                    </label>
+                    <label>
+                        <span>Fraud Mix: <strong id="bmFraudVal">25%</strong></span>
+                        <input type="range" id="bmFraudPct" min="0" max="100" step="5" value="25" />
+                    </label>
+                    <label>
+                        <span>Cross-Shard Transfers: <strong id="bmTransferVal">10%</strong></span>
+                        <input type="range" id="bmTransferPct" min="0" max="100" step="5" value="10" />
+                    </label>
+                    <label>
+                        <span>Target TPS (0 = max)</span>
+                        <input type="number" id="bmTargetTps" min="0" step="100" value="0" style="width:120px" />
+                    </label>
+                    <button type="submit" class="btn btn-primary" id="btnRunBench">Run Stress Test</button>
+                </form>
+
+                <div id="benchmarkResult" class="bench-output hidden">
+                    <div class="kpi-grid">
+                        <div class="kpi-card">
+                            <div class="kpi-label">Throughput</div>
+                            <div class="kpi-value accent-emerald" id="bmTps">0</div>
+                            <div class="kpi-meta">transactions / sec</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Avg Latency</div>
+                            <div class="kpi-value accent-cyan" id="bmAvg">0 ms</div>
+                            <div class="kpi-meta">elapsed <span id="bmElapsed">0</span> ms</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">p50 / p95 / p99 / max</div>
+                            <div class="kpi-value small-val" id="bmPercentiles">-</div>
+                            <div class="kpi-meta">tail latency distribution</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Outcomes</div>
+                            <div class="kpi-value small-val" id="bmOutcomes">-</div>
+                            <div class="kpi-meta"><span id="bmTransfers">0</span> transfers · <span id="bmFailed">0</span> failed</div>
+                        </div>
+                    </div>
+
+                    <div class="grid-2">
+                        <div class="panel inner-panel">
+                            <div class="panel-header"><h3>Throughput (TPS) Over Time</h3><span class="muted">10 time buckets</span></div>
+                            <div id="bmTpsChart" class="svg-chart"></div>
+                        </div>
+                        <div class="panel inner-panel">
+                            <div class="panel-header"><h3>Latency Percentile Curve</h3><span class="muted">p50 → max (ms)</span></div>
+                            <div id="bmLatChart" class="svg-chart"></div>
+                        </div>
+                    </div>
+
+                    <div class="grid-2" style="margin-top:12px;">
+                        <div class="panel inner-panel">
+                            <div class="panel-header"><h3>Decision Mix</h3><span class="muted">Single &amp; multi-partition</span></div>
+                            <div id="bmDonutChart" class="donut-wrap"></div>
+                        </div>
+                        <div class="panel inner-panel">
+                            <div class="panel-header"><h3>Partition Load Balance</h3><span class="muted">Shards hit</span></div>
+                            <div id="bmChart"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Run History Comparison</h2>
+                    <span class="muted">Latest 15 stress tests</span>
+                </div>
+                <div id="bmHistoryBars" class="bars-list" style="margin-bottom:12px;"></div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Run ID</th>
+                            <th>Mode</th>
+                            <th class="num">Txns</th>
+                            <th class="num">Workers</th>
+                            <th class="num">Fraud / Xfer</th>
+                            <th class="num">TPS</th>
+                            <th class="num">Avg ms</th>
+                            <th class="num">p95 ms</th>
+                            <th class="num">p99 ms</th>
+                        </tr>
+                        </thead>
+                        <tbody id="bmHistoryBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 7: EXPORTS & SQL -->
+        <section id="tab-sql" class="tab-panel">
+            <div class="grid-2">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Ad-Hoc SQL Explorer <span class="chip">@AdHoc</span></h2>
+                        <span class="muted">Query tables &amp; materialized views</span>
+                    </div>
+                    <div class="preset-row">
+                        <button class="btn btn-chip sql-chip" data-sql="SELECT * FROM mv_category_stats;">mv_category_stats</button>
+                        <button class="btn btn-chip sql-chip" data-sql="SELECT * FROM mv_account_summary;">mv_account_summary</button>
+                        <button class="btn btn-chip sql-chip" data-sql="SELECT * FROM mv_alert_summary;">mv_alert_summary</button>
+                        <button class="btn btn-chip sql-chip" data-sql="SELECT * FROM accounts;">accounts</button>
+                        <button class="btn btn-chip sql-chip" data-sql="SELECT * FROM fraud_rules;">fraud_rules</button>
+                        <button class="btn btn-chip sql-chip" data-sql="SELECT * FROM velocity_events;">velocity_events (TTL)</button>
+                        <button class="btn btn-chip sql-chip" data-sql="exec @SystemInformation, OVERVIEW;">@SystemInformation</button>
+                    </div>
+                    <form id="sqlForm">
+                        <textarea id="sqlInput" rows="3" spellcheck="false">SELECT * FROM mv_category_stats;</textarea>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">Run Query</button>
+                            <span class="muted" id="sqlMeta"></span>
+                        </div>
+                    </form>
+                    <div id="sqlOutput" class="table-wrap sql-output"></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Live Export Stream <span class="chip chip-amber">fraud_event_stream</span></h2>
+                        <span class="muted">Target: <code>fraud_export</code> (CSV / Kafka-ready)</span>
+                    </div>
+                    <p class="panel-note">
+                        Every <code>FLAGGED</code> or <code>BLOCKED</code> transaction emits an ordered row to <code>fraud_event_stream</code>. The app's <code>EventStreamBridge</code> tails these CSV files and dispatches them to Kafka &amp; Webhooks automatically.
+                    </p>
+                    <div id="exportFeed" class="code-feed"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 8: BLUEPRINT -->
+        <section id="tab-blueprint" class="tab-panel">
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>VoltDB Feature Matrix</h2>
+                    <span class="muted">How VoltPay maps to VoltDB architecture</span>
+                </div>
+                <div class="feature-grid">
+                    <div class="feature-card">
+                        <h3>Replicated Tables</h3>
+                        <p><code>merchant_categories</code> &amp; <code>fraud_rules</code> reside on every partition for zero-hop local joins inside stored procedures.</p>
+                    </div>
+                    <div class="feature-card">
+                        <h3>Co-Located Partitioning</h3>
+                        <p><code>accounts</code>, <code>transactions</code>, <code>velocity_events</code>, and <code>fraud_alerts</code> shard by <code>account_id</code> for lock-free execution.</p>
+                    </div>
+                    <div class="feature-card">
+                        <h3>Single- &amp; Multi-Partition ACID</h3>
+                        <p><code>ProcessPayment</code> runs serially on 1 site; <code>TransferFunds</code> executes atomically across 2 partitions with full isolation.</p>
+                    </div>
+                    <div class="feature-card">
+                        <h3>Inline Materialized Views</h3>
+                        <p><code>mv_account_summary</code>, <code>mv_category_stats</code>, and <code>mv_alert_summary</code> update synchronously on every write.</p>
+                    </div>
+                    <div class="feature-card">
+                        <h3>Kafka &amp; Signed Webhooks</h3>
+                        <p><code>EventStreamBridge</code> forwards fraud events and tailed CSV exports to Apache Kafka (<code>voltpay.fraud.events</code>) and HMAC-signed webhooks.</p>
+                    </div>
+                    <div class="feature-card">
+                        <h3>Multi-Node kfactor=1 HA</h3>
+                        <p>3-node Compose cluster replicates every partition across 2 distinct nodes with automatic multi-host client failover.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Source Artifacts</h2>
+                    <div class="preset-row" id="artifactTabs">
+                        <button class="btn btn-chip active" data-art="schema.sql">schema.sql</button>
+                        <button class="btn btn-chip" data-art="ProcessPayment.java">ProcessPayment.java</button>
+                        <button class="btn btn-chip" data-art="TransferFunds.java">TransferFunds.java</button>
+                        <button class="btn btn-chip" data-art="deployment.xml">deployment.xml</button>
+                        <button class="btn btn-chip" data-art="deployment-ha.xml">deployment-ha.xml</button>
+                        <button class="btn btn-chip" data-art="docker-compose.yml">docker-compose.yml</button>
+                        <button class="btn btn-chip" data-art="docker-compose.ha.yml">docker-compose.ha.yml</button>
+                        <button class="btn btn-chip" data-art="docker-compose.kafka.yml">docker-compose.kafka.yml</button>
+                    </div>
+                </div>
+                <pre class="code-viewer" id="artifactViewer">Loading source artifacts...</pre>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

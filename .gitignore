@@ -1,0 +1,26 @@
+# Build artifacts
+target/
+*.jar
+*.class
+
+# Local runtime exports & VoltDB state
+voltdb/export/
+voltdbroot/
+*.csv
+
+# Secrets, keys & licenses (NEVER commit!)
+license.xml
+*.lic
+*.pem
+*.key
+*.p12
+*.jks
+credentials*
+.env
+.env.*
+
+# macOS & IDE files
+.DS_Store
+.idea/
+.vscode/
+*.iml

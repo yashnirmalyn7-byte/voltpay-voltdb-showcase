@@ -1,0 +1,47 @@
+# VoltPay Showcase — Official Volt Active Data 15.2.0 Developer Edition
+#
+# Uses your local license file at ./license.xml by default
+# (override with VOLTDB_LICENSE=/path/to/license.xml or place it in .env).
+#
+# Apple Silicon (M1/M2/M3/M4) note:
+#   `platform: linux/amd64` runs under Docker Desktop Rosetta/QEMU emulation.
+#   Enable "Use Rosetta for x86_64/amd64 emulation" in Docker Desktop -> Settings -> General.
+#
+# Usage:
+#   docker compose up -d
+#   ./voltdb/init-db.sh
+#
+# VoltDB Management Console:        http://localhost:8080
+# VoltDB Client Wire Protocol Port: localhost:21212
+
+services:
+  voltdb:
+    image: ${VOLTDB_IMAGE:-voltactivedata/volt-developer-edition:15.2.0_voltdb}
+    platform: linux/amd64
+    container_name: voltpay-voltdb
+    hostname: voltdb-node1
+    ports:
+      - "21212:21212"   # Client binary protocol
+      - "8080:8080"     # HTTP/JSON API & Management Console
+      - "3021:3021"     # Internal cluster mesh (single node)
+    volumes:
+      - ${VOLTDB_LICENSE:-./license.xml}:/opt/voltdb/license.xml:ro
+      - ./voltdb/deployment.xml:/opt/voltdb/config/deployment.xml:ro
+      - ./voltdb/schema.sql:/opt/voltdb/config/schema.sql:ro
+      - ./voltdb/export:/opt/voltdb/export
+      - voltdb_data:/var/voltdb
+    command: >
+      bash -c "
+        mkdir -p /var/voltdb /opt/voltdb/export &&
+        voltdb init --force -C /opt/voltdb/config/deployment.xml -l /opt/voltdb/license.xml -D /var/voltdb &&
+        voltdb start -D /var/voltdb --ignore=thp
+      "
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/voltdb/bin/sqlcmd --query='exec @Ping;' | grep -q 'Returned 1 rows'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+volumes:
+  voltdb_data:
