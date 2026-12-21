@@ -62,6 +62,35 @@ flowchart TB
     BR -.->|"Optional external target"| EXT
 ```
 
+### What Each Box Does
+
+#### Browser Client
+- **VoltPay Web Dashboard (`http://localhost:8090`):** The single-page web UI (8 tabs: Overview, Payments & ACID Lab, Fraud Rules & TTL, Kafka & Webhooks, Cluster & HA, Benchmark Lab, Exports & SQL, and Blueprint). It only communicates with the Java backend over HTTP/JSON.
+
+#### Java 21 Backend (`voltpay-showcase.jar`)
+- **`HttpServer` (`ApiHandler.java`):** Embedded web server on port `8090` using lightweight Java 21 virtual threads. Serves static UI files and exposes all `/api/*` endpoints.
+- **`HybridPaymentEngine.java`:** Traffic switchboard. Routes to live VoltDB when reachable or falls back seamlessly to `DemoPaymentEngine`. Also forwards every `FLAGGED`/`BLOCKED` payment to `EventStreamBridge`.
+- **`VoltDbPaymentEngine.java`:** Official VoltDB driver (`voltdbclient 16.0.0`). Communicates over VoltDB's binary TCP protocol (`:21212`), handles multi-host HA failover, runs sync calls for normal actions, and async pipelined bursts (`ProcedureCallback`) for benchmarks.
+- **`DemoPaymentEngine.java`:** In-memory simulator mirroring 4 partitions, TTL eviction, materialized views, and export streaming when Docker VoltDB isn't running.
+- **`EventStreamBridge.java`:** Async background messenger. Accepts fraud events from the app *and* tails VoltDB's CSV export folder every 2 seconds, signs payloads with HMAC-SHA256, publishes to Kafka, and sends HTTP POST webhooks without delaying payments.
+- **Built-in Webhook Receiver (`POST /api/webhook/sink`):** Local receiving endpoint that verifies `X-VoltPay-Signature` and displays incoming alerts inside the **Built-in Sink Inbox** panel.
+
+#### Volt Active Data 15.2.0 Cluster (Docker)
+- **`voltdb-node1 (:21212)`:** Live VoltDB container hosting primary (and replica) execution sites.
+- **`voltdb-node2 (:21213)` & `voltdb-node3 (:21214)` (Optional HA):** Extra nodes from `docker-compose.ha.yml`. With `kfactor=1`, every partition has a synchronous replica on another node so any 1 node can fail with zero downtime.
+- **Inside Each Partition (Single-Threaded, Zero Locks):**
+  - **Replicated Tables (`merchant_categories`, `fraud_rules`):** Full copies on every partition for zero-hop local RAM lookups.
+  - **Partitioned Tables (`accounts`, `transactions`, `fraud_alerts`):** Hot data sharded by `account_id` so each customer's state stays on one thread.
+  - **TTL Sliding Window (`velocity_events`):** Temporary 60s velocity-check rows auto-evicted after `120s` to keep RAM bounded.
+  - **Inline Materialized Views (`mv_account_summary`, `mv_category_stats`, `mv_alert_summary`):** Pre-aggregated summaries updated synchronously on every `COMMIT`.
+  - **Export Stream (`fraud_event_stream → fraud_export`):** Write-only chute pushing `FLAGGED`/`BLOCKED` rows out to CSV without retaining history in RAM.
+  - **Java Stored Procedures (`ProcessPayment`, `TransferFunds`, `ToggleFraudRule`, `GetGlobalAnalytics`):** Business logic executed right inside the database next to the data.
+
+#### Downstream Event Consumers
+- **Rolling CSV Files (`./voltdb/export/*.csv`):** Local files where VoltDB writes exported fraud rows (`type="file"` in `deployment.xml`).
+- **Apache Kafka KRaft (`:9092`, topic `voltpay.fraud.events`):** Durable event bus feeding this dashboard's `voltpay-dashboard-consumer` (and in production: ML, audit, SIEM tools). Falls back to an in-memory local queue if Kafka isn't running.
+- **External Webhook URL:** Optional Slack, Discord, PagerDuty, `webhook.site`, or microservice URL configured in the UI to receive signed fraud alerts.
+
 ---
 
 ## 2. End-to-End Process Flow Diagram
@@ -124,6 +153,39 @@ sequenceDiagram
     API-->>User: Confirmation toast
     end
 ```
+
+### Step-by-Step Walkthrough (Matches Diagram Numbers 1–25)
+
+#### Flow A — Single-Partition ACID Payment (`ProcessPayment`)
+1. **User submits a payment:** Clicking *Execute ProcessPayment* sends `POST /api/payments` with the account, merchant, category, country, and amount.
+2. **Route to the owning partition:** The backend invokes `ProcessPayment`; VoltDB routes it directly to the single partition owning that `account_id`.
+3. **Local RAM reads:** Reads the `accounts` row plus local replicated copies of `merchant_categories` and `fraud_rules` (zero network hops).
+4. **Sliding-window lookup:** Queries `velocity_events` for count and total spend in the last 60 seconds.
+5. **Deterministic risk scoring:** Uses VoltDB's cluster-safe `getTransactionTime()` to evaluate enabled rules and calculate `risk_score` (`0–100`).
+6. **If `APPROVED` or `FLAGGED` (sufficient balance):** Atomically debits `accounts`, inserts a row into `velocity_events`, and records the transaction. *(Only Step 6 or Step 7 runs.)*
+7. **If `BLOCKED` (burst or critical risk):** Leaves balance unchanged and logs the attempt in `transactions` as `BLOCKED`.
+8. **Create fraud alert (`FLAGGED`/`BLOCKED` only):** Inserts an alert row into `fraud_alerts` with severity, rule ID, and reason.
+9. **Emit to export stream (`FLAGGED`/`BLOCKED` only):** Writes the event into `fraud_event_stream`, which VoltDB exports to CSV.
+10. **Update dashboards inline:** Synchronously updates `mv_account_summary`, `mv_category_stats`, and `mv_alert_summary` inside the exact same `COMMIT`.
+11. **Return result from VoltDB:** Sends back decision, risk score, updated balance, window count, and latency.
+12. **Respond to user:** Browser updates immediately — the customer never waits for Steps 13–15.
+13. **Trigger async streaming (parallel):** Hands `FLAGGED`/`BLOCKED` events to `EventStreamBridge` in the background.
+14. **Kafka publish & consume:** Publishes JSON to `voltpay.fraud.events` and reads it back into the **Kafka & Webhooks** tab.
+15. **Signed webhook delivery:** Signs payload with HMAC-SHA256 (`X-VoltPay-Signature`) and POSTs to `/api/webhook/sink` (or your configured external URL).
+
+#### Flow B — Multi-Partition Atomic Transfer (`TransferFunds`)
+16. **User requests a transfer:** Clicking *Execute Atomic Transfer* sends `POST /api/transfers`.
+17. **Coordinate across partitions:** Backend calls `TransferFunds`; VoltDB coordinates across both source and destination partitions.
+18. **Validate both accounts safely:** Under strict serializable isolation, confirms both accounts exist and source balance is sufficient.
+19. **All-or-nothing move:** Debits sender, credits receiver, and inserts `TRANSFER_OUT` and `TRANSFER_IN` rows atomically.
+20. **Return commit confirmation:** Returns both updated balances and whether the transfer crossed partitions.
+21. **Display confirmation:** Backend returns the JSON summary to the UI.
+
+#### Flow C — Zero-Downtime Fraud Rule Hot-Toggle (`ToggleFraudRule`)
+22. **User updates a rule:** Toggling a switch or editing a threshold sends `PUT /api/rules/{ruleId}`.
+23. **Update all partition copies:** `ToggleFraudRule` updates the replicated `fraud_rules` table atomically across **every** partition.
+24. **Confirm updated rule:** Returns the saved rule — active immediately on the very next `ProcessPayment` (no restart).
+25. **Show toast:** Dashboard displays confirmation.
 
 ---
 
