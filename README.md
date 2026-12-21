@@ -2,7 +2,7 @@
 
 An interactive **Java 21 + Maven** application with a live web console that showcases core **VoltDB / Volt Active Data** features through a real-time payments & fraud-detection engine.
 
-> 📐 **See [ARCHITECTURE.md](ARCHITECTURE.md)** for full **Solution Architecture** and **Process Flow** Mermaid diagrams explaining how every component interacts.
+> 📐 **See [ARCHITECTURE.md](ARCHITECTURE.md)** for full **Solution Architecture**, **Process Flow**, and **ERD** Mermaid diagrams, and **[DEMO_SCRIPT.md](DEMO_SCRIPT.md)** for the complete **8-step live presenter script**.
 
 It works in **two seamless modes**:
 1. **Live VoltDB Mode** — Connects to a VoltDB cluster (`localhost:21212` or multi-node HA hosts) via `org.voltdb:voltdbclient` binary wire protocol, invokes native Java stored procedures, runs async pipelined benchmarks with `ProcedureCallback`, executes `@AdHoc` SQL, inspects live cluster topology & K-safety, and bridges CSV exports to Kafka & Webhooks.
